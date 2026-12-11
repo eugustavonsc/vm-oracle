@@ -73,3 +73,13 @@ jobs:
       - name: Apagar credenciais
         if: always()
         run: rm -rf ~/.oci
+
+      # O cron do GitHub nao e confiavel: sem vaga, a propria execucao agenda a seguinte.
+      # Erro permanente (job vermelho) ou VM criada encerram a corrente.
+      - name: Encadear proxima tentativa
+        if: success() && steps.rodada.outputs.criada != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sleep 600
+          gh workflow run criar-vm.yml --repo "$GITHUB_REPOSITORY" --ref main
