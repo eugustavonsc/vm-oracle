@@ -1,0 +1,75 @@
+name: criar-vm
+
+on:
+  schedule:
+    - cron: "4-59/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: criar-vm
+  cancel-in-progress: false
+
+env:
+  OCI_CLI_VERSAO: "3.98.0"
+
+jobs:
+  tentar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Identificar imagem do runner
+        id: imagem
+        run: echo "id=$ImageOS-$ImageVersion-$(python3 --version | tr ' ' '-')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache do OCI CLI
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ~/oci-venv
+          key: oci-cli-${{ env.OCI_CLI_VERSAO }}-${{ steps.imagem.outputs.id }}
+
+      - name: Instalar OCI CLI
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          python3 -m venv ~/oci-venv
+          ~/oci-venv/bin/pip install --quiet "oci-cli==$OCI_CLI_VERSAO"
+
+      - name: Configurar chave de API
+        env:
+          OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+        run: |
+          umask 077
+          mkdir -p ~/.oci
+          printf '%s\n' "$OCI_PRIVATE_KEY" > ~/.oci/chave.pem
+          printf '[DEFAULT]\nuser=%s\nfingerprint=%s\ntenancy=%s\nregion=sa-vinhedo-1\nkey_file=~/.oci/chave.pem\n' "$OCI_USER_OCID" "$OCI_FINGERPRINT" "$OCI_TENANCY_OCID" > ~/.oci/config
+          echo "$HOME/oci-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Uma rodada
+        id: rodada
+        env:
+          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+          SSH_PUBLIC_KEY: ${{ secrets.SSH_PUBLIC_KEY }}
+          OCI_TOPIC_OCID: ${{ secrets.OCI_TOPIC_OCID }}
+          SUPPRESS_LABEL_WARNING: "True"
+        run: bash criar-vm-rodada.sh
+
+      - name: Desativar este workflow
+        if: steps.rodada.outputs.criada == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow disable criar-vm.yml --repo "$GITHUB_REPOSITORY"
+
+      - name: Apagar credenciais
+        if: always()
+        run: rm -rf ~/.oci
